@@ -1,0 +1,128 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: xiaozhi-server
+  labels:
+    app: xiaozhi-server
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: xiaozhi-server
+  template:
+    metadata:
+      labels:
+        app: xiaozhi-server
+    spec:
+      containers:
+        - name: xiaozhi-server
+          image: xiaozhi-server:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: SERVER_HOST
+              value: "0.0.0.0"
+            - name: SERVER_PORT
+              value: "8000"
+            - name: SERVER_MAX_CONNECTIONS
+              value: "10000"
+            - name: COZE_BASE_URL
+              value: "https://api.coze.cn"
+            - name: COZE_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: coze-secrets
+                  key: api-token
+            - name: COZE_BOT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: coze-config
+                  key: bot-id
+            - name: COZE_VOICE_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: coze-config
+                  key: voice-id
+            - name: COZE_OUTPUT_AUDIO_CODEC
+              value: "opus"
+            - name: LOG_LEVEL
+              value: "info"
+            - name: LOG_FORMAT
+              value: "json"
+            - name: REDIS_ENABLED
+              value: "true"
+            - name: REDIS_ADDR
+              value: "redis-service:6379"
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "256Mi"
+            limits:
+              cpu: "2000m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: xiaozhi-server-service
+spec:
+  selector:
+    app: xiaozhi-server
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8000
+  type: LoadBalancer
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: xiaozhi-server-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: xiaozhi-server
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coze-config
+data:
+  bot-id: "your-bot-id"
+  voice-id: "your-voice-id"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: coze-secrets
+type: Opaque
+stringData:
+  api-token: "your-api-token"

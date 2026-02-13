@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>仪表盘 - XiaoZhi Admin</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            50: '#f0f9ff',
+                            500: '#0ea5e9',
+                            600: '#0284c7',
+                            700: '#0369a1',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .sidebar-gradient {
+            background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="flex">
+        <!-- 侧边栏 -->
+        <aside class="sidebar-gradient w-64 min-h-screen text-white fixed left-0 top-0">
+            <div class="p-6">
+                <div class="flex items-center space-x-3 mb-8">
+                    <div class="w-10 h-10 bg-gradient-to-br from-blue-400 to-purple-500 rounded-xl flex items-center justify-center">
+                        <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+                        </svg>
+                    </div>
+                    <span class="text-xl font-bold">XiaoZhi Admin</span>
+                </div>
+
+                <nav class="space-y-2" id="sidebarMenu">
+                    <!-- 侧边栏菜单由 sidebar.js 动态生成 -->
+                </nav>
+            </div>
+
+            <!-- 用户信息 -->
+            <div class="absolute bottom-0 left-0 right-0 p-6 border-t border-white/10">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center space-x-3">
+                        <div class="w-10 h-10 bg-gradient-to-br from-green-400 to-blue-500 rounded-full flex items-center justify-center text-white font-bold" id="userAvatar">A</div>
+                        <div>
+                            <p class="text-sm font-medium" id="userName">admin</p>
+                            <p class="text-xs text-gray-400" id="userRole">管理员</p>
+                        </div>
+                    </div>
+                    <button onclick="Auth.logout()" class="p-2 text-gray-400 hover:text-white transition" title="登出">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="ml-64 flex-1 p-8">
+            <div class="flex items-center justify-between mb-8">
+                <div>
+                    <h1 class="text-3xl font-bold text-gray-800">仪表盘</h1>
+                    <p class="text-gray-500">系统运行状态概览</p>
+                </div>
+                <button onclick="loadAllStats()" class="flex items-center space-x-2 px-4 py-2 bg-blue-500 text-white rounded-xl hover:bg-blue-600 transition">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                    </svg>
+                    <span>刷新</span>
+                </button>
+            </div>
+
+            <!-- 统计卡片 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                <div class="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="w-12 h-12 bg-blue-100 rounded-xl flex items-center justify-center">
+                            <svg class="w-6 h-6 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                            </svg>
+                        </div>
+                        <span class="text-xs text-green-500 font-medium bg-green-50 px-2 py-1 rounded-full">实时</span>
+                    </div>
+                    <h3 class="text-3xl font-bold text-gray-800" id="currentConnections">-</h3>
+                    <p class="text-gray-500 text-sm">当前连接数</p>
+                </div>
+
+                <div class="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="w-12 h-12 bg-purple-100 rounded-xl flex items-center justify-center">
+                            <svg class="w-6 h-6 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path>
+                            </svg>
+                        </div>
+                        <span class="text-xs text-blue-500 font-medium bg-blue-50 px-2 py-1 rounded-full">今日</span>
+                    </div>
+                    <h3 class="text-3xl font-bold text-gray-800" id="todayConnections">-</h3>
+                    <p class="text-gray-500 text-sm">今日连接数</p>
+                </div>
+
+                <div class="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="w-12 h-12 bg-green-100 rounded-xl flex items-center justify-center">
+                            <svg class="w-6 h-6 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"></path>
+                            </svg>
+                        </div>
+                        <span class="text-xs text-blue-500 font-medium bg-blue-50 px-2 py-1 rounded-full">今日</span>
+                    </div>
+                    <h3 class="text-3xl font-bold text-gray-800" id="todayChats">-</h3>
+                    <p class="text-gray-500 text-sm">今日对话数</p>
+                </div>
+
+                <div class="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="w-12 h-12 bg-orange-100 rounded-xl flex items-center justify-center">
+                            <svg class="w-6 h-6 text-orange-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z"></path>
+                            </svg>
+                        </div>
+                        <span class="text-xs text-blue-500 font-medium bg-blue-50 px-2 py-1 rounded-full">今日</span>
+                    </div>
+                    <h3 class="text-3xl font-bold text-gray-800" id="peakConcurrent">-</h3>
+                    <p class="text-gray-500 text-sm">今日峰值并发连接</p>
+                </div>
+            </div>
+
+            <!-- 第二行统计卡片 -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+                <div class="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="w-12 h-12 bg-cyan-100 rounded-xl flex items-center justify-center">
+                            <svg class="w-6 h-6 text-cyan-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                            </svg>
+                        </div>
+                        <span class="text-xs text-green-500 font-medium bg-green-50 px-2 py-1 rounded-full">实时</span>
+                    </div>
+                    <h3 class="text-3xl font-bold text-gray-800" id="activeCoze">-</h3>
+                    <p class="text-gray-500 text-sm">活跃 Coze 连接</p>
+                </div>
+
+                <div class="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="w-12 h-12 bg-indigo-100 rounded-xl flex items-center justify-center">
+                            <svg class="w-6 h-6 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"></path>
+                            </svg>
+                        </div>
+                        <span class="text-xs text-blue-500 font-medium bg-blue-50 px-2 py-1 rounded-full">今日</span>
+                    </div>
+                    <h3 class="text-3xl font-bold text-gray-800" id="chatStarted">-</h3>
+                    <p class="text-gray-500 text-sm">今日对话开始数</p>
+                </div>
+
+                <div class="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="w-12 h-12 bg-red-100 rounded-xl flex items-center justify-center">
+                            <svg class="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                            </svg>
+                        </div>
+                        <span class="text-xs text-red-500 font-medium bg-red-50 px-2 py-1 rounded-full">今日</span>
+                    </div>
+                    <h3 class="text-3xl font-bold text-gray-800" id="chatFailed">-</h3>
+                    <p class="text-gray-500 text-sm">今日对话失败数</p>
+                </div>
+
+                <div class="bg-white rounded-2xl p-6 shadow-sm hover:shadow-md transition">
+                    <div class="flex items-center justify-between mb-4">
+                        <div class="w-12 h-12 bg-yellow-100 rounded-xl flex items-center justify-center">
+                            <svg class="w-6 h-6 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+                            </svg>
+                        </div>
+                        <span class="text-xs text-yellow-600 font-medium bg-yellow-50 px-2 py-1 rounded-full">今日</span>
+                    </div>
+                    <h3 class="text-3xl font-bold text-gray-800" id="successRate">-</h3>
+                    <p class="text-gray-500 text-sm">对话成功率</p>
+                </div>
+            </div>
+
+            <!-- 图表区域 -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div class="bg-white rounded-2xl p-6 shadow-sm">
+                    <h3 class="text-lg font-semibold text-gray-800 mb-4">24小时连接趋势</h3>
+                    <canvas id="hourlyChart" height="200"></canvas>
+                </div>
+
+                <div class="bg-white rounded-2xl p-6 shadow-sm">
+                    <h3 class="text-lg font-semibold text-gray-800 mb-4">30天对话统计</h3>
+                    <canvas id="dailyChart" height="200"></canvas>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="js/auth.js"></script>
+    <script src="js/sidebar.js"></script>
+    <script>
+        // 初始化侧边栏（统一管理菜单显示和激活状态）
+        Sidebar.init();
+
+        // 获取当前用户
+        const user = Auth.getUser();
+
+        let hourlyChart, dailyChart;
+
+        // 加载实时统计
+        async function loadStats() {
+            try {
+                const stats = await API.get('/admin/stats');
+                document.getElementById('currentConnections').textContent = stats.current_connections || 0;
+                document.getElementById('todayConnections').textContent = stats.today?.connections || 0;
+                document.getElementById('todayChats').textContent = stats.today?.chats || 0;
+                document.getElementById('peakConcurrent').textContent = stats.today?.peak_concurrent || 0;
+
+                // 新增统计指标
+                document.getElementById('activeCoze').textContent = stats.today?.active_coze || 0;
+                document.getElementById('chatStarted').textContent = stats.today?.chat_started || 0;
+                document.getElementById('chatFailed').textContent = stats.today?.chat_failed || 0;
+
+                // 计算对话成功率
+                const chatCompleted = stats.today?.chats || 0;
+                const chatFailed = stats.today?.chat_failed || 0;
+                const total = chatCompleted + chatFailed;
+                const successRate = total > 0 ? ((chatCompleted / total) * 100).toFixed(1) + '%' : '-';
+                document.getElementById('successRate').textContent = successRate;
+            } catch (error) {
+                console.error('Failed to load stats:', error);
+            }
+        }
+
+        // 加载小时级统计
+        async function loadHourlyStats() {
+            try {
+                const data = await API.get('/admin/stats/hourly');
+                const stats = (data.data || []).reverse();
+                
+                const labels = stats.map(s => {
+                    const date = new Date(s.hour);
+                    return date.getHours() + ':00';
+                });
+                const connections = stats.map(s => s.connections || 0);
+
+                if (hourlyChart) hourlyChart.destroy();
+                
+                hourlyChart = new Chart(document.getElementById('hourlyChart'), {
+                    type: 'line',
+                    data: {
+                        labels,
+                        datasets: [{
+                            label: '连接数',
+                            data: connections,
+                            borderColor: '#0ea5e9',
+                            backgroundColor: 'rgba(14, 165, 233, 0.1)',
+                            fill: true,
+                            tension: 0.4,
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        plugins: {
+                            legend: { display: false }
+                        },
+                        scales: {
+                            y: { beginAtZero: true }
+                        }
+                    }
+                });
+            } catch (error) {
+                console.error('Failed to load hourly stats:', error);
+            }
+        }
+
+        // 加载日级统计
+        async function loadDailyStats() {
+            try {
+                const data = await API.get('/admin/stats/daily');
+                const stats = (data.data || []).reverse();
+
+                const labels = stats.map(s => {
+                    const date = new Date(s.date);
+                    return (date.getMonth() + 1) + '/' + date.getDate();
+                });
+                const chats = stats.map(s => s.chats || 0);
+
+                if (dailyChart) dailyChart.destroy();
+
+                dailyChart = new Chart(document.getElementById('dailyChart'), {
+                    type: 'bar',
+                    data: {
+                        labels,
+                        datasets: [{
+                            label: '对话数',
+                            data: chats,
+                            backgroundColor: 'rgba(147, 51, 234, 0.8)',
+                            borderRadius: 8,
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        plugins: {
+                            legend: { display: false }
+                        },
+                        scales: {
+                            y: { beginAtZero: true }
+                        }
+                    }
+                });
+            } catch (error) {
+                console.error('Failed to load daily stats:', error);
+            }
+        }
+
+        // 加载所有统计数据（用于刷新按钮）
+        async function loadAllStats() {
+            await Promise.all([
+                loadStats(),
+                loadHourlyStats(),
+                loadDailyStats()
+            ]);
+        }
+
+        // 初始化
+        loadStats();
+        loadHourlyStats();
+        loadDailyStats();
+
+        // 定时刷新
+        setInterval(loadStats, 30000);
+    </script>
+</body>
+</html>

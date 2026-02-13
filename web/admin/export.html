@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>数据导出 - XiaoZhi Admin</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = { darkMode: 'class' };
+    </script>
+    <style>
+        .sidebar-gradient {
+            background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <div class="flex">
+        <!-- 侧边栏 -->
+        <aside class="sidebar-gradient w-64 min-h-screen text-white fixed left-0 top-0">
+            <div class="p-6">
+                <div class="flex items-center space-x-3 mb-8">
+                    <div class="w-10 h-10 bg-gradient-to-br from-blue-400 to-purple-500 rounded-xl flex items-center justify-center">
+                        <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path>
+                        </svg>
+                    </div>
+                    <span class="text-xl font-bold">XiaoZhi Admin</span>
+                </div>
+
+                <nav class="space-y-2" id="sidebarMenu">
+                    <!-- 侧边栏菜单由 sidebar.js 动态生成 -->
+                </nav>
+            </div>
+
+            <!-- 用户信息 -->
+            <div class="absolute bottom-0 left-0 right-0 p-6 border-t border-white/10">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center space-x-3">
+                        <div class="w-10 h-10 bg-gradient-to-br from-green-400 to-blue-500 rounded-full flex items-center justify-center text-white font-bold" id="userAvatar">A</div>
+                        <div>
+                            <p class="text-sm font-medium" id="userName">admin</p>
+                            <p class="text-xs text-gray-400" id="userRole">管理员</p>
+                        </div>
+                    </div>
+                    <button onclick="Auth.logout()" class="p-2 text-gray-400 hover:text-white transition" title="登出">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 主内容区 -->
+        <main class="ml-64 flex-1 p-8">
+            <div class="flex items-center justify-between mb-8">
+                <div>
+                    <h1 class="text-3xl font-bold text-gray-800">数据导出</h1>
+                    <p class="text-gray-500">导出系统数据进行离线分析和备份</p>
+                </div>
+            </div>
+
+            <!-- 导出表单 -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                <div class="bg-white rounded-2xl p-6 shadow-sm lg:col-span-1">
+                    <h2 class="text-lg font-semibold text-gray-800 mb-4">新建导出</h2>
+                    <form id="exportForm" class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">数据类型</label>
+                            <select name="type" required class="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                                <option value="stats">统计数据</option>
+                                <option value="sessions">会话数据</option>
+                                <option value="audit">审计日志</option>
+                                <option value="users">用户数据</option>
+                                <option value="alerts">告警数据</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">导出格式</label>
+                            <select name="format" required class="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                                <option value="csv">CSV</option>
+                                <option value="json">JSON</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">开始日期</label>
+                            <input type="datetime-local" name="start_date" class="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                        </div>
+
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">结束日期</label>
+                            <input type="datetime-local" name="end_date" class="w-full px-4 py-2 border border-gray-200 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                        </div>
+
+                        <div id="exportError" class="hidden text-red-500 text-sm"></div>
+                        <div class="flex justify-end space-x-3 pt-4">
+                            <button type="reset" class="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded-lg transition">重置</button>
+                            <button type="submit" id="submitBtn" class="flex items-center space-x-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition">
+                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                                </svg>
+                                <span id="btnText">导出</span>
+                                <span id="btnLoading" class="hidden">
+                                    <svg class="animate-spin h-5 w-5" fill="none" viewBox="0 0 24 24">
+                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                    </svg>
+                                </span>
+                            </button>
+                        </div>
+                    </form>
+                </div>
+
+                <!-- 导出结果 -->
+                <div id="exportResult" class="bg-white rounded-2xl p-6 shadow-sm lg:col-span-2 hidden">
+                    <div class="flex items-center justify-between mb-4">
+                        <h2 class="text-lg font-semibold text-gray-800">导出结果</h2>
+                        <button onclick="document.getElementById('exportResult').classList.add('hidden')" class="text-gray-400 hover:text-gray-600">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                            </svg>
+                        </button>
+                    </div>
+                    <div id="resultContent" class="space-y-4"></div>
+                </div>
+            </div>
+
+            <!-- 最近导出 -->
+            <div class="bg-white rounded-2xl p-6 shadow-sm">
+                <h2 class="text-lg font-semibold text-gray-800 mb-4">导出说明</h2>
+                <div class="space-y-3 text-sm text-gray-600">
+                    <div class="flex items-start space-x-3">
+                        <svg class="w-5 h-5 text-blue-500 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <p>导出文件会在 24 小时后自动清理，请及时下载</p>
+                    </div>
+                    <div class="flex items-start space-x-3">
+                        <svg class="w-5 h-5 text-blue-500 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <p>支持 CSV 和 JSON 两种格式，CSV 适合 Excel 打开，JSON 适合程序处理</p>
+                    </div>
+                    <div class="flex items-start space-x-3">
+                        <svg class="w-5 h-5 text-blue-500 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <p>可以指定日期范围导出，不指定则导出全部数据</p>
+                    </div>
+                    <div class="flex items-start space-x-3">
+                        <svg class="w-5 h-5 text-blue-500 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path>
+                        </svg>
+                        <p>导出的数据包含当前用户有权限访问的所有记录</p>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="js/auth.js"></script>
+    <script src="js/sidebar.js"></script>
+    <script>
+        // 权限检查：viewer+ 可访问
+        if (!Auth.requireAuth()) {
+            throw new Error('Not authenticated');
+        }
+
+        // 初始化侧边栏（统一管理菜单显示和激活状态）
+        Sidebar.init();
+
+        document.getElementById('exportForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const form = e.target;
+            const formData = new FormData(form);
+            const errorEl = document.getElementById('exportError');
+            const submitBtn = document.getElementById('submitBtn');
+            const btnText = document.getElementById('btnText');
+            const btnLoading = document.getElementById('btnLoading');
+            const resultDiv = document.getElementById('exportResult');
+            const resultContent = document.getElementById('resultContent');
+            
+            // 显示加载状态
+            submitBtn.disabled = true;
+            btnText.classList.add('hidden');
+            btnLoading.classList.remove('hidden');
+            errorEl.classList.add('hidden');
+            
+            const data = {
+                type: formData.get('type'),
+                format: formData.get('format'),
+            };
+
+            const startDate = formData.get('start_date');
+            const endDate = formData.get('end_date');
+            
+            if (startDate) data.start_date = startDate;
+            if (endDate) data.end_date = endDate;
+
+            try {
+                const response = await API.post('/admin/export', data);
+                
+                // 显示结果
+                resultDiv.classList.remove('hidden');
+                resultContent.innerHTML = `
+                    <div class="flex items-center space-x-4 p-4 bg-green-50 rounded-xl border border-green-200">
+                        <div class="w-12 h-12 bg-green-100 text-green-600 rounded-full flex items-center justify-center">
+                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
+                            </svg>
+                        </div>
+                        <div class="flex-1">
+                            <p class="font-semibold text-green-800">导出成功！</p>
+                            <p class="text-sm text-green-600">文件已生成，请点击下方按钮下载</p>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div class="p-4 bg-gray-50 rounded-xl">
+                            <p class="text-sm text-gray-500 mb-1">文件名</p>
+                            <p class="font-medium text-gray-800">${response.filename}</p>
+                        </div>
+                        <div class="p-4 bg-gray-50 rounded-xl">
+                            <p class="text-sm text-gray-500 mb-1">文件大小</p>
+                            <p class="font-medium text-gray-800">${(response.file_size / 1024).toFixed(2)} KB</p>
+                        </div>
+                    </div>
+
+                    <div class="p-4 bg-gray-50 rounded-xl">
+                        <p class="text-sm text-gray-500 mb-1">下载链接</p>
+                        <a href="${response.download_url}" download="${response.filename}" class="inline-flex items-center space-x-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+                            </svg>
+                            <span>下载文件</span>
+                        </a>
+                    </div>
+
+                    <div class="p-4 bg-blue-50 rounded-xl border border-blue-200">
+                        <p class="text-sm text-blue-500 mb-1">过期时间</p>
+                        <p class="text-blue-800">${new Date(response.expires_at).toLocaleString('zh-CN')}</p>
+                        <p class="text-xs text-blue-600 mt-1">文件将在 24 小时后自动清理</p>
+                    </div>
+                `;
+                
+                // 清空表单
+                form.reset();
+
+            } catch (error) {
+                errorEl.textContent = '导出失败：' + error.message;
+                errorEl.classList.remove('hidden');
+            } finally {
+                submitBtn.disabled = false;
+                btnText.classList.remove('hidden');
+                btnLoading.classList.add('hidden');
+            }
+        });
+    </script>
+</body>
+</html>
+
+

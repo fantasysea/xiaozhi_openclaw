@@ -1,0 +1,180 @@
+# xiaozhi-server 分布式部署示例
+# 
+# 使用方法:
+# 1. 复制此文件到项目根目录
+# 2. 创建 .env 文件配置环境变量
+# 3. 运行: docker-compose up -d
+# 4. 查看日志: docker-compose logs -f
+
+version: '3.8'
+
+services:
+  # Redis - 用于分布式会话共享
+  redis:
+    image: redis:7-alpine
+    container_name: xiaozhi-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - xiaozhi-network
+
+  # Xiaozhi Server 实例1
+  xiaozhi-server-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: xiaozhi-server-1
+    restart: unless-stopped
+    environment:
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8000
+      - SERVER_MAX_CONNECTIONS=5000
+      - SERVER_CONNECTION_ALERT_THRESHOLD=0.8
+      - COZE_API_TOKEN=${COZE_API_TOKEN}
+      - COZE_BOT_ID=${COZE_BOT_ID}
+      - COZE_VOICE_ID=${COZE_VOICE_ID}
+      - REDIS_ENABLED=true
+      - REDIS_ADDR=redis:6379
+      - RATE_LIMIT_ENABLED=true
+      - RATE_LIMIT_MAX_CONNECTIONS_PER_IP=50
+      - LOG_LEVEL=info
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - xiaozhi-network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Xiaozhi Server 实例2（扩展时启用）
+  xiaozhi-server-2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: xiaozhi-server-2
+    restart: unless-stopped
+    environment:
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8000
+      - SERVER_MAX_CONNECTIONS=5000
+      - SERVER_CONNECTION_ALERT_THRESHOLD=0.8
+      - COZE_API_TOKEN=${COZE_API_TOKEN}
+      - COZE_BOT_ID=${COZE_BOT_ID}
+      - COZE_VOICE_ID=${COZE_VOICE_ID}
+      - REDIS_ENABLED=true
+      - REDIS_ADDR=redis:6379
+      - RATE_LIMIT_ENABLED=true
+      - RATE_LIMIT_MAX_CONNECTIONS_PER_IP=50
+      - LOG_LEVEL=info
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - xiaozhi-network
+    profiles:
+      - scale  # 使用 --profile scale 启用
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Nginx 负载均衡
+  nginx:
+    image: nginx:alpine
+    container_name: xiaozhi-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx.conf.example:/etc/nginx/conf.d/xiaozhi.conf:ro
+      - ./deploy/ssl:/etc/nginx/ssl:ro  # SSL证书目录（如果使用HTTPS）
+    depends_on:
+      - xiaozhi-server-1
+    networks:
+      - xiaozhi-network
+    healthcheck:
+      test: ["CMD", "nginx", "-t"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Prometheus 监控（可选）
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: xiaozhi-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    networks:
+      - xiaozhi-network
+    profiles:
+      - monitoring  # 使用 --profile monitoring 启用
+
+  # Grafana 可视化（可选）
+  grafana:
+    image: grafana/grafana:latest
+    container_name: xiaozhi-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    depends_on:
+      - prometheus
+    networks:
+      - xiaozhi-network
+    profiles:
+      - monitoring  # 使用 --profile monitoring 启用
+
+networks:
+  xiaozhi-network:
+    driver: bridge
+
+volumes:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+
+# 使用示例:
+# 
+# 1. 单实例启动（开发环境）:
+#    docker-compose up -d xiaozhi-server-1 redis nginx
+#
+# 2. 多实例启动（生产环境）:
+#    docker-compose --profile scale up -d
+#
+# 3. 包含监控启动:
+#    docker-compose --profile monitoring up -d
+#
+# 4. 查看服务状态:
+#    docker-compose ps
+#
+# 5. 查看日志:
+#    docker-compose logs -f xiaozhi-server-1
+#
+# 6. 扩展实例:
+#    docker-compose up -d --scale xiaozhi-server-1=3
