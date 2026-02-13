@@ -159,18 +159,32 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOTA(w http.ResponseWriter, r *http.Request) {
+	clientIP := getClientIP(r)
+	deviceID := r.Header.Get("Device-Id")
+
 	if r.Method != http.MethodPost {
+		logger.Warn("OTA 非 POST 请求",
+			zap.String("method", r.Method),
+			zap.String("client_ip", clientIP))
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+
 	w.Header().Set("Content-Type", "application/json")
 	publicHost := s.cfg.Server.PublicHost
 	if publicHost == "" {
 		publicHost = s.cfg.Server.Host
 	}
+	wsURL := fmt.Sprintf("ws://%s:%d/xiaozhi/v1/", publicHost, s.cfg.Server.Port)
+
+	logger.Info("OTA 请求",
+		zap.String("client_ip", clientIP),
+		zap.String("device_id", deviceID),
+		zap.String("ws_url", wsURL))
+
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"websocket": map[string]interface{}{
-			"url": fmt.Sprintf("ws://%s:%d/xiaozhi/v1/", publicHost, s.cfg.Server.Port),
+			"url": wsURL,
 		},
 	})
 }
@@ -263,10 +277,15 @@ func (s *Server) handleSession(sess *session.Session) {
 
 	s.setupCallbacks(sess, client)
 
+	sess.Logger.Info("正在连接 OpenClaw Bridge...",
+		zap.String("bridge_url", s.cfg.OpenClaw.BridgeURL))
 	if err := client.Connect(); err != nil {
-		sess.Logger.Error("OpenClaw connect failed", zap.Error(err))
+		sess.Logger.Error("OpenClaw Bridge 连接失败（请确认 openclaw gateway 已启动）",
+			zap.Error(err),
+			zap.String("bridge_url", s.cfg.OpenClaw.BridgeURL))
 		return
 	}
+	sess.Logger.Info("OpenClaw Bridge 已连接")
 
 	conn := sess.GetDeviceConn()
 	conn.SetReadDeadline(time.Now().Add(s.cfg.Server.PongWait))
@@ -379,6 +398,17 @@ func (s *Server) setupCallbacks(sess *session.Session, client *openclaw.Client) 
 	client.SetOnChatOpened(func() {
 		s.publishAdminEvent(admin.EventCozeConnected, sess.ID, sess.DeviceID, sess.GetClientIP())
 	})
+
+	// VAD 检测到说话结束 → 自动触发音频处理
+	client.SetOnVADStopped(func() {
+		sess.Logger.Info("VAD 检测到说话结束，开始处理音频")
+		client.StopListening()
+		sess.SetState(protocol.DeviceStateSpeaking)
+		sess.SendTextToDevice(map[string]interface{}{
+			"type": "tts", "state": "start", "session_id": sess.ID,
+		})
+		client.ProcessAccumulatedAudio()
+	})
 }
 
 // ===================== 消息处理 =====================
@@ -403,6 +433,10 @@ func (s *Server) handleAudioData(sess *session.Session, client *openclaw.Client,
 	default:
 		payload = data
 	}
+	sess.Logger.Debug("收到音频帧",
+		zap.Int("raw_len", len(data)),
+		zap.Int("payload_len", len(payload)),
+		zap.Int("proto_ver", sess.ProtocolVersion))
 	client.SendAudio(payload)
 }
 
@@ -413,21 +447,27 @@ func (s *Server) handleTextMessage(sess *session.Session, client *openclaw.Clien
 		return
 	}
 
+	sess.Logger.Info("收到设备消息", zap.String("msg_type", string(baseMsg.Type)))
+
 	switch baseMsg.Type {
 	case protocol.XiaozhiMsgHello:
 		s.handleHello(sess, client, data)
 	case protocol.XiaozhiMsgListen:
 		s.handleListen(sess, client, data)
 	case protocol.XiaozhiMsgAbort:
+		sess.Logger.Info("设备中断")
+		client.StopListening()
 		client.ClearAudioBuffer()
 		sess.SetState(protocol.DeviceStateListening)
 	case protocol.XiaozhiMsgMicStop:
-		sess.Logger.Info("mic stopped, processing audio")
+		sess.Logger.Info("麦克风停止，开始处理音频")
 		sess.SetState(protocol.DeviceStateSpeaking)
 		sess.SendTextToDevice(map[string]interface{}{
 			"type": "tts", "state": "start", "session_id": sess.ID,
 		})
 		client.ProcessAccumulatedAudio()
+	default:
+		sess.Logger.Warn("未知消息类型", zap.String("msg_type", string(baseMsg.Type)))
 	}
 }
 
@@ -442,8 +482,10 @@ func (s *Server) handleHello(sess *session.Session, client *openclaw.Client, dat
 	sess.Features = msg.Features
 	sess.AudioParams = msg.AudioParams
 
-	sess.Logger.Info("device hello",
-		zap.Int("version", msg.Version))
+	sess.Logger.Info("设备 Hello 握手",
+		zap.Int("version", msg.Version),
+		zap.Any("features", msg.Features),
+		zap.Any("audio_params", msg.AudioParams))
 
 	serverHello := protocol.XiaozhiServerHello{
 		XiaozhiBaseMessage: protocol.XiaozhiBaseMessage{
@@ -467,21 +509,26 @@ func (s *Server) handleListen(sess *session.Session, client *openclaw.Client, da
 		return
 	}
 
+	sess.Logger.Info("listen 事件", zap.String("state", string(msg.State)), zap.String("text", msg.Text))
+
 	switch msg.State {
 	case protocol.ListenStateStart:
+		sess.Logger.Info("开始录音（listen.start），激活 VAD")
 		sess.SetState(protocol.DeviceStateListening)
-		client.ClearAudioBuffer()
+		client.StartListening() // 清空缓冲 + 激活 VAD
+
 	case protocol.ListenStateStop:
-		sess.Logger.Info("user stopped speaking")
+		// 设备主动发送 listen.stop（保留兼容）
+		sess.Logger.Info("录音结束（listen.stop），开始处理音频")
+		client.StopListening() // 先停 VAD 防止重复触发
 		sess.SetState(protocol.DeviceStateSpeaking)
 		sess.SendTextToDevice(map[string]interface{}{
 			"type": "tts", "state": "start", "session_id": sess.ID,
 		})
 		client.ProcessAccumulatedAudio()
+
 	case protocol.ListenStateDetect:
-		if msg.Text != "" {
-			sess.Logger.Info("wake word", zap.String("text", msg.Text))
-		}
+		sess.Logger.Info("唤醒词检测", zap.String("text", msg.Text))
 	}
 }
 

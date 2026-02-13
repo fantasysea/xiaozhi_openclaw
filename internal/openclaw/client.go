@@ -37,6 +37,145 @@ type bridgeReply struct {
 	Message   string `json:"message,omitempty"`     // 错误信息
 }
 
+// ===================== VAD（语音活动检测） =====================
+
+const (
+	// vadSilenceThreshold Opus 帧大小阈值（字节），低于此视为静音
+	// Opus VBR 16kHz mono 60ms: 语音 60-133 字节，静音 10-45 字节
+	vadSilenceThreshold = 50
+
+	// vadSilenceDuration 连续静音达到此时长后认为说话结束
+	vadSilenceDuration = 1500 * time.Millisecond
+
+	// vadMaxRecordDuration 单次录音最大时长（安全保护）
+	vadMaxRecordDuration = 30 * time.Second
+
+	// vadMinSpeechFrames 至少积累这么多语音帧后才启动静音检测
+	// 避免 listen.start 后的背景噪音帧立刻误触发
+	vadMinSpeechFrames = 5
+)
+
+// vadState 服务端 VAD 状态机
+type vadState struct {
+	mu           sync.Mutex
+	active       bool
+	speechFrames int
+	silenceTimer *time.Timer
+	maxTimer     *time.Timer
+	onStop       func() // 检测到说话结束时的回调
+	logger       *logger.SessionLogger
+}
+
+// start 激活 VAD（listen.start 时调用）
+func (v *vadState) start(onStop func()) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.reset()
+	v.active = true
+	v.onStop = onStop
+
+	// 最大录音时长保护
+	v.maxTimer = time.AfterFunc(vadMaxRecordDuration, func() {
+		v.mu.Lock()
+		if !v.active {
+			v.mu.Unlock()
+			return
+		}
+		v.active = false
+		cb := v.onStop
+		if v.silenceTimer != nil {
+			v.silenceTimer.Stop()
+			v.silenceTimer = nil
+		}
+		v.mu.Unlock()
+		if v.logger != nil {
+			v.logger.Info("VAD: 达到最大录音时长，触发处理",
+				zap.Int("speech_frames", v.speechFrames))
+		}
+		if cb != nil {
+			cb()
+		}
+	})
+}
+
+// feedFrame 喂入一帧 Opus 数据，由 SendAudio 调用
+func (v *vadState) feedFrame(frameSize int) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	if !v.active {
+		return
+	}
+
+	isSilence := frameSize < vadSilenceThreshold
+
+	if !isSilence {
+		// 语音帧：计数，取消静音计时器
+		v.speechFrames++
+		if v.silenceTimer != nil {
+			v.silenceTimer.Stop()
+			v.silenceTimer = nil
+		}
+		return
+	}
+
+	// 静音帧：需要先有足够的语音帧
+	if v.speechFrames < vadMinSpeechFrames {
+		return
+	}
+
+	// 已有静音计时器运行中，等它超时即可
+	if v.silenceTimer != nil {
+		return
+	}
+
+	// 刚进入静音，启动计时器
+	cb := v.onStop
+	speechCount := v.speechFrames
+	v.silenceTimer = time.AfterFunc(vadSilenceDuration, func() {
+		v.mu.Lock()
+		if !v.active {
+			v.mu.Unlock()
+			return
+		}
+		v.active = false
+		if v.maxTimer != nil {
+			v.maxTimer.Stop()
+			v.maxTimer = nil
+		}
+		v.mu.Unlock()
+		if v.logger != nil {
+			v.logger.Info("VAD: 检测到静音，说话结束",
+				zap.Int("speech_frames", speechCount),
+				zap.Duration("silence_threshold", vadSilenceDuration))
+		}
+		if cb != nil {
+			cb()
+		}
+	})
+}
+
+// stop 手动停止 VAD（abort 或 listen.stop 时调用）
+func (v *vadState) stop() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.reset()
+}
+
+// reset 内部重置（必须持锁调用）
+func (v *vadState) reset() {
+	v.active = false
+	v.speechFrames = 0
+	if v.silenceTimer != nil {
+		v.silenceTimer.Stop()
+		v.silenceTimer = nil
+	}
+	if v.maxTimer != nil {
+		v.maxTimer.Stop()
+		v.maxTimer = nil
+	}
+}
+
 // ===================== Client =====================
 
 // Client OpenClaw Channel Bridge 客户端
@@ -56,6 +195,9 @@ type Client struct {
 	// 接收回复的 channel（按 session_id 分发）
 	replyCh chan *bridgeReply
 
+	// VAD
+	vad vadState
+
 	// 状态
 	connected bool
 	speaking  bool
@@ -72,16 +214,18 @@ type Client struct {
 	onSpeechStarted    func()
 	onSpeechStopped    func()
 	onMessageCompleted func(role, content string)
+	onVADStopped       func() // VAD 检测到说话结束
 	onError            func(err error)
 }
 
 // NewClient 创建 OpenClaw Channel Bridge 客户端
 func NewClient(cfg *config.OpenClawConfig) *Client {
-	return &Client{
+	c := &Client{
 		cfg:      cfg,
 		audioBuf: make([][]byte, 0, 256),
 		replyCh:  make(chan *bridgeReply, 32),
 	}
+	return c
 }
 
 func (c *Client) SetLogger(l *logger.SessionLogger)             { c.Logger = l }
@@ -94,6 +238,7 @@ func (c *Client) SetOnChatOpened(fn func())                     { c.onChatOpened
 func (c *Client) SetOnSpeechStarted(fn func())                  { c.onSpeechStarted = fn }
 func (c *Client) SetOnSpeechStopped(fn func())                  { c.onSpeechStopped = fn }
 func (c *Client) SetOnMessageCompleted(fn func(string, string)) { c.onMessageCompleted = fn }
+func (c *Client) SetOnVADStopped(fn func())                     { c.onVADStopped = fn }
 func (c *Client) SetOnError(fn func(error))                     { c.onError = fn }
 
 func (c *Client) log() *logger.SessionLogger {
@@ -141,6 +286,7 @@ func (c *Client) IsConnected() bool { return c.connected }
 
 // Close 关闭连接
 func (c *Client) Close() {
+	c.vad.stop() // 停止 VAD
 	c.connected = false
 	c.bridgeMu.Lock()
 	if c.bridgeConn != nil {
@@ -198,13 +344,34 @@ func (c *Client) sendToBridge(req *bridgeRequest) error {
 
 // ===================== 音频处理 =====================
 
-// SendAudio 接收一帧 Opus 音频，累积到缓冲区
+// StartListening 开始监听，激活 VAD（listen.start 时调用）
+func (c *Client) StartListening() {
+	c.ClearAudioBuffer()
+	c.vad.logger = c.Logger
+	c.vad.start(func() {
+		// VAD 检测到说话结束
+		if c.onVADStopped != nil {
+			c.onVADStopped()
+		}
+	})
+	c.log().Info("VAD 已激活，等待语音...")
+}
+
+// StopListening 停止监听（abort 或手动 listen.stop 时调用）
+func (c *Client) StopListening() {
+	c.vad.stop()
+}
+
+// SendAudio 接收一帧 Opus 音频，累积到缓冲区并进行 VAD 检测
 func (c *Client) SendAudio(data []byte) {
 	c.audioBufMu.Lock()
 	frame := make([]byte, len(data))
 	copy(frame, data)
 	c.audioBuf = append(c.audioBuf, frame)
 	c.audioBufMu.Unlock()
+
+	// 喂入 VAD 检测
+	c.vad.feedFrame(len(data))
 }
 
 // ProcessAccumulatedAudio 处理累积的音频：打包 → 发送到 Bridge → 等待回复
