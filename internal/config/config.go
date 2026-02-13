@@ -37,27 +37,8 @@ type ServerConfig struct {
 
 // OpenClawConfig OpenClaw 集成配置
 type OpenClawConfig struct {
-	GatewayURL   string `yaml:"gateway_url"`   // Gateway 地址，如 http://127.0.0.1:18789
-	GatewayToken string `yaml:"gateway_token"` // Gateway 认证 Token
-
-	STT STTConfig `yaml:"stt"` // 语音识别
-	TTS TTSConfig `yaml:"tts"` // 语音合成
-}
-
-// STTConfig 语音识别配置（OpenAI Whisper 兼容 API）
-type STTConfig struct {
-	URL    string `yaml:"url"`     // API 地址
-	APIKey string `yaml:"api_key"` // API Key
-	Model  string `yaml:"model"`   // 模型名
-}
-
-// TTSConfig 语音合成配置
-type TTSConfig struct {
-	Provider string `yaml:"provider"` // "edge" 或 "openai"
-	Voice    string `yaml:"voice"`    // 音色
-	URL      string `yaml:"url"`      // API 地址（provider=openai）
-	APIKey   string `yaml:"api_key"`  // API Key（provider=openai）
-	Model    string `yaml:"model"`    // 模型名（provider=openai）
+	// Channel Bridge WebSocket 地址（由 OpenClaw 插件启动的 Bridge 服务）
+	BridgeURL string `yaml:"bridge_url"`
 }
 
 // RedisConfig Redis 配置（可选，用于分布式部署）
@@ -105,20 +86,7 @@ func Load() *Config {
 			CleanupInterval:          getEnvDuration("SERVER_CLEANUP_INTERVAL", 30*time.Second),
 		},
 		OpenClaw: OpenClawConfig{
-			GatewayURL:   getEnvStr("OPENCLAW_GATEWAY_URL", "http://127.0.0.1:18789"),
-			GatewayToken: getEnvStr("OPENCLAW_GATEWAY_TOKEN", ""),
-			STT: STTConfig{
-				URL:    getEnvStr("OPENCLAW_STT_URL", "https://api.groq.com/openai/v1/audio/transcriptions"),
-				APIKey: getEnvStr("OPENCLAW_STT_API_KEY", ""),
-				Model:  getEnvStr("OPENCLAW_STT_MODEL", "whisper-large-v3-turbo"),
-			},
-			TTS: TTSConfig{
-				Provider: getEnvStr("OPENCLAW_TTS_PROVIDER", "edge"),
-				Voice:    getEnvStr("OPENCLAW_TTS_VOICE", "zh-CN-XiaoxiaoNeural"),
-				URL:      getEnvStr("OPENCLAW_TTS_URL", ""),
-				APIKey:   getEnvStr("OPENCLAW_TTS_API_KEY", ""),
-				Model:    getEnvStr("OPENCLAW_TTS_MODEL", "tts-1"),
-			},
+			BridgeURL: getEnvStr("OPENCLAW_BRIDGE_URL", "ws://127.0.0.1:8765"),
 		},
 		Redis: RedisConfig{
 			Enabled:  getEnvBool("REDIS_ENABLED", false),
