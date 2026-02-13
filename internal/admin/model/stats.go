@@ -43,7 +43,7 @@ type TodayStats struct {
 	PeakConcurrent int64 `json:"peak_concurrent"`
 	ChatStarted    int64 `json:"chat_started"`    // 今日开始的对话数
 	ChatFailed     int64 `json:"chat_failed"`     // 今日失败的对话数
-	ActiveCoze     int64 `json:"active_coze"`     // 当前活跃 Coze 连接数
+	ActiveLLM      int64 `json:"active_llm"`      // 当前活跃 LLM 连接数
 }
 
 // SessionInfo 会话信息（用于管理系统展示）
@@ -57,10 +57,8 @@ type SessionInfo struct {
 	LastActiveAt time.Time `json:"last_active_at"`
 	IdleSeconds  int64     `json:"idle_seconds"`
 
-	// 双 WebSocket 状态
-	DeviceConnected bool      `json:"device_connected"`         // 设备 WebSocket 连接状态
-	CozeConnected   bool      `json:"coze_connected"`            // Coze WebSocket 连接状态
-	CozeConnectedAt time.Time `json:"coze_connected_at,omitempty"` // Coze 连接时间
+	// 连接状态
+	DeviceConnected bool `json:"device_connected"` // 设备 WebSocket 连接状态
 
 	// 对话统计
 	ChatCount   int       `json:"chat_count"`              // 对话次数

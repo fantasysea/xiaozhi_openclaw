@@ -1,0 +1,50 @@
+version: '3.8'
+
+services:
+  xiaozhi-server:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8000
+      - SERVER_MAX_CONNECTIONS=10000
+      - COZE_BASE_URL=https://api.coze.cn
+      - COZE_API_TOKEN=${COZE_API_TOKEN}
+      - COZE_BOT_ID=${COZE_BOT_ID}
+      - COZE_VOICE_ID=${COZE_VOICE_ID}
+      - COZE_OUTPUT_AUDIO_CODEC=opus
+      - COZE_OUTPUT_SAMPLE_RATE=24000
+      - COZE_TURN_DETECTION_TYPE=server_vad
+      - LOG_LEVEL=info
+      - LOG_FORMAT=json
+      - REDIS_ENABLED=false
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 512M
+        reservations:
+          cpus: '0.5'
+          memory: 128M
+
+  # Redis (可选，用于分布式部署)
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    restart: unless-stopped
+    profiles:
+      - distributed
+
+volumes:
+  redis_data:

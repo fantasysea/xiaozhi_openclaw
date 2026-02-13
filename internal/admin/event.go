@@ -14,14 +14,14 @@ const (
 	EventSessionCreated EventType = "session.created"
 	EventSessionEnded   EventType = "session.ended"
 
-	// Coze 连接事件
-	EventCozeConnected    EventType = "coze.connected"
-	EventCozeDisconnected EventType = "coze.disconnected"
+	// LLM 连接事件
+	EventCozeConnected    EventType = "coze.connected"    // 保持兼容，实际代表 LLM 连接
+	EventCozeDisconnected EventType = "coze.disconnected" // 保持兼容，实际代表 LLM 断开
 
 	// 对话事件
-	EventChatStarted   EventType = "chat.started"   // 用户开始说话，STT 开始
-	EventChatCompleted EventType = "chat.completed" // 对话完成（TTS 播放完毕）
-	EventChatFailed    EventType = "chat.failed"    // 对话失败（Coze 返回错误）
+	EventChatStarted   EventType = "chat.started"
+	EventChatCompleted EventType = "chat.completed"
+	EventChatFailed    EventType = "chat.failed"
 )
 
 // Event 事件结构

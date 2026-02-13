@@ -22,7 +22,7 @@ type StatsService struct {
 	todayChats         int64
 
 	// 新增的统计指标
-	currentCoze     int64 // 当前活跃 Coze 连接数
+	currentLLM      int64 // 当前活跃 LLM 连接数
 	todayChatStarted int64 // 今日开始的对话数
 	todayChatFailed  int64 // 今日失败的对话数
 
@@ -122,7 +122,7 @@ const (
 	EventDeviceConnected    EventType = "device.connected"
 	EventDeviceDisconnected EventType = "device.disconnected"
 
-	// Coze 事件
+	// LLM 事件
 	EventCozeConnected    EventType = "coze.connected"
 	EventCozeDisconnected EventType = "coze.disconnected"
 
@@ -185,10 +185,10 @@ func (s *StatsService) HandleEvent(eventType EventType, timestamp time.Time, dev
 		s.statsStore.IncrementDaily(timestamp, 0, 1, 0)
 
 	case EventCozeConnected:
-		atomic.AddInt64(&s.currentCoze, 1)
+		atomic.AddInt64(&s.currentLLM, 1)
 
 	case EventCozeDisconnected:
-		atomic.AddInt64(&s.currentCoze, -1)
+		atomic.AddInt64(&s.currentLLM, -1)
 
 	case EventChatStarted:
 		atomic.AddInt64(&s.todayChatStarted, 1)
@@ -243,7 +243,7 @@ func (s *StatsService) GetRealtimeStats(maxConnections int64, uniqueIPs int64) *
 			PeakConcurrent: atomic.LoadInt64(&s.peakConcurrent),
 			ChatStarted:    atomic.LoadInt64(&s.todayChatStarted),
 			ChatFailed:     atomic.LoadInt64(&s.todayChatFailed),
-			ActiveCoze:     atomic.LoadInt64(&s.currentCoze),
+			ActiveLLM:      atomic.LoadInt64(&s.currentLLM),
 		},
 	}
 }

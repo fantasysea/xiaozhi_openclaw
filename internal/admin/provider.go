@@ -22,18 +22,16 @@ type StatsProvider interface {
 
 // SessionDetail 会话详细信息（用于适配器回调）
 type SessionDetail struct {
-	ID              string
-	DeviceID        string
-	ClientID        string
-	ClientIP        string
-	State           string
-	CreatedAt       time.Time
-	LastActiveAt    time.Time
-	CozeConnected   bool
-	CozeConnectedAt time.Time
-	ChatCount       int
-	FailedChats     int
-	LastChatAt      time.Time
+	ID           string
+	DeviceID     string
+	ClientID     string
+	ClientIP     string
+	State        string
+	CreatedAt    time.Time
+	LastActiveAt time.Time
+	ChatCount    int
+	FailedChats  int
+	LastChatAt   time.Time
 }
 
 // SessionManagerAdapter 会话管理器适配器
@@ -68,9 +66,7 @@ func (a *SessionManagerAdapter) GetAllSessions() []model.SessionInfo {
 			State:           detail.State,
 			CreatedAt:       detail.CreatedAt,
 			LastActiveAt:    detail.LastActiveAt,
-			DeviceConnected: true, // 如果在列表中，设备肯定已连接
-			CozeConnected:   detail.CozeConnected,
-			CozeConnectedAt: detail.CozeConnectedAt,
+			DeviceConnected: true,
 			ChatCount:       detail.ChatCount,
 			FailedChats:     detail.FailedChats,
 			LastChatAt:      detail.LastChatAt,
@@ -95,8 +91,6 @@ func (a *SessionManagerAdapter) GetSession(sessionID string) (*model.SessionInfo
 		CreatedAt:       detail.CreatedAt,
 		LastActiveAt:    detail.LastActiveAt,
 		DeviceConnected: true,
-		CozeConnected:   detail.CozeConnected,
-		CozeConnectedAt: detail.CozeConnectedAt,
 		ChatCount:       detail.ChatCount,
 		FailedChats:     detail.FailedChats,
 		LastChatAt:      detail.LastChatAt,
