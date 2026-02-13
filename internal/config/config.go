@@ -8,13 +8,45 @@ import (
 
 // Config 服务配置
 type Config struct {
+	// LLM 后端提供商: "coze" 或 "openclaw"
+	Provider string `yaml:"provider"`
+
 	Server     ServerConfig     `yaml:"server"`
 	Coze       CozeConfig       `yaml:"coze"`
+	OpenClaw   OpenClawConfig   `yaml:"openclaw"`
 	Redis      RedisConfig      `yaml:"redis"`
 	Log        LogConfig        `yaml:"log"`
 	ChatReport ChatReportConfig `yaml:"chat_report"`
 	Prompt     PromptConfig     `yaml:"prompt"`
 	Admin      AdminConfig      `yaml:"admin"`
+}
+
+// OpenClawConfig OpenClaw 集成配置
+type OpenClawConfig struct {
+	GatewayURL   string `yaml:"gateway_url"`   // Gateway HTTP 地址，如 http://127.0.0.1:18789
+	GatewayToken string `yaml:"gateway_token"` // Gateway 认证 Token
+
+	// STT 语音识别配置（OpenAI Whisper 兼容 API）
+	STT STTConfig `yaml:"stt"`
+
+	// TTS 语音合成配置
+	TTS TTSConfig `yaml:"tts"`
+}
+
+// STTConfig 语音识别配置
+type STTConfig struct {
+	URL    string `yaml:"url"`     // API 地址，如 https://api.groq.com/openai/v1/audio/transcriptions
+	APIKey string `yaml:"api_key"` // API Key（Groq 免费 Key）
+	Model  string `yaml:"model"`   // 模型名，如 whisper-large-v3-turbo
+}
+
+// TTSConfig 语音合成配置
+type TTSConfig struct {
+	Provider string `yaml:"provider"` // "edge"（免费）或 "openai"
+	Voice    string `yaml:"voice"`    // 音色，如 zh-CN-XiaoxiaoNeural
+	URL      string `yaml:"url"`      // OpenAI TTS API 地址（provider=openai 时使用）
+	APIKey   string `yaml:"api_key"`  // API Key（provider=openai 时使用）
+	Model    string `yaml:"model"`    // 模型名（provider=openai 时使用）
 }
 
 // AdminConfig 管理系统配置
@@ -125,6 +157,7 @@ type PromptConfig struct {
 // Load 从环境变量加载配置
 func Load() *Config {
 	cfg := &Config{
+		Provider: getEnvStr("LLM_PROVIDER", "openclaw"), // 默认使用 OpenClaw
 		Server: ServerConfig{
 			Host:                     getEnvStr("SERVER_HOST", "0.0.0.0"),
 			Port:                     getEnvInt("SERVER_PORT", 8000),
@@ -186,6 +219,22 @@ func Load() *Config {
 			Path:    getEnvStr("PROMPT_PATH", "/xiaozhi/agent/prompt/companion"),
 			Token:   resolvePromptToken(),
 			Timeout: getEnvDuration("PROMPT_TIMEOUT", 5*time.Second),
+		},
+		OpenClaw: OpenClawConfig{
+			GatewayURL:   getEnvStr("OPENCLAW_GATEWAY_URL", "http://127.0.0.1:18789"),
+			GatewayToken: getEnvStr("OPENCLAW_GATEWAY_TOKEN", ""),
+			STT: STTConfig{
+				URL:    getEnvStr("OPENCLAW_STT_URL", "https://api.groq.com/openai/v1/audio/transcriptions"),
+				APIKey: getEnvStr("OPENCLAW_STT_API_KEY", ""),
+				Model:  getEnvStr("OPENCLAW_STT_MODEL", "whisper-large-v3-turbo"),
+			},
+			TTS: TTSConfig{
+				Provider: getEnvStr("OPENCLAW_TTS_PROVIDER", "edge"),
+				Voice:    getEnvStr("OPENCLAW_TTS_VOICE", "zh-CN-XiaoxiaoNeural"),
+				URL:      getEnvStr("OPENCLAW_TTS_URL", ""),
+				APIKey:   getEnvStr("OPENCLAW_TTS_API_KEY", ""),
+				Model:    getEnvStr("OPENCLAW_TTS_MODEL", "tts-1"),
+			},
 		},
 		Admin: AdminConfig{
 			Enabled:     getEnvBool("ADMIN_ENABLED", false),

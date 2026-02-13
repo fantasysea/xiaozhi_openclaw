@@ -20,6 +20,7 @@ import (
 	"github.com/xiaozhi-esp32/xiaozhi-server-go/internal/coze"
 	"github.com/xiaozhi-esp32/xiaozhi-server-go/internal/mcp"
 	"github.com/xiaozhi-esp32/xiaozhi-server-go/internal/middleware"
+	"github.com/xiaozhi-esp32/xiaozhi-server-go/internal/openclaw"
 	"github.com/xiaozhi-esp32/xiaozhi-server-go/internal/protocol"
 	"github.com/xiaozhi-esp32/xiaozhi-server-go/internal/service"
 	"github.com/xiaozhi-esp32/xiaozhi-server-go/internal/session"
@@ -590,6 +591,13 @@ func (s *Server) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 // handleSession 处理会话
 func (s *Server) handleSession(sess *session.Session) {
+	// 根据配置的 LLM 后端选择处理方式
+	if s.cfg.Provider == "openclaw" {
+		s.handleSessionOpenClaw(sess)
+		return
+	}
+
+	// === Coze 模式 ===
 	// 创建Coze客户端（在 defer 之前创建，确保能被正确关闭）
 	cozeClient := coze.NewClient(&s.cfg.Coze)
 	cozeClient.SetLogger(sess.Logger) // 设置会话级别日志器
@@ -1674,4 +1682,286 @@ func getClientIP(r *http.Request) string {
 
 	// 使用RemoteAddr
 	return r.RemoteAddr
+}
+
+// ============================================================
+// OpenClaw 模式
+// ============================================================
+
+// handleSessionOpenClaw OpenClaw 模式的会话处理
+func (s *Server) handleSessionOpenClaw(sess *session.Session) {
+	clawClient := openclaw.NewClient(&s.cfg.OpenClaw)
+	clawClient.SetLogger(sess.Logger)
+	clawClient.SetSessionID(sess.ID)
+
+	defer func() {
+		clawClient.Close()
+		s.sessionManager.Remove(sess.ID)
+		sess.Logger.Info("OpenClaw session ended")
+	}()
+
+	// 设置回调
+	s.setupOpenClawCallbacks(sess, clawClient)
+
+	// 标记就绪
+	if err := clawClient.Connect(); err != nil {
+		sess.Logger.Error("OpenClaw client init failed", zap.Error(err))
+		return
+	}
+
+	conn := sess.GetDeviceConn()
+	conn.SetReadDeadline(time.Now().Add(s.cfg.Server.PongWait))
+	conn.SetPongHandler(func(string) error {
+		conn.SetReadDeadline(time.Now().Add(s.cfg.Server.PongWait))
+		sess.UpdateLastActive()
+		return nil
+	})
+
+	// 启动发送循环
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		s.sendLoop(sess)
+	}()
+
+	// 接收消息循环
+	for {
+		select {
+		case <-sess.Context().Done():
+			return
+		default:
+			msgType, data, err := conn.ReadMessage()
+			if err != nil {
+				if websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+					sess.Logger.Info("device disconnected normally")
+					return
+				}
+				sess.Logger.Error("device read error", zap.Error(err))
+				return
+			}
+
+			conn.SetReadDeadline(time.Now().Add(s.cfg.Server.PongWait))
+			sess.UpdateLastActive()
+
+			if msgType == websocket.BinaryMessage {
+				s.handleAudioDataOpenClaw(sess, clawClient, data)
+			} else if msgType == websocket.TextMessage {
+				s.handleTextMessageOpenClaw(sess, clawClient, data)
+			}
+		}
+	}
+}
+
+// setupOpenClawCallbacks 设置 OpenClaw 回调
+func (s *Server) setupOpenClawCallbacks(sess *session.Session, client *openclaw.Client) {
+	// STT 结果回调
+	client.SetOnSTT(func(text string, completed bool) {
+		sttMsg := protocol.XiaozhiSTTMessage{
+			XiaozhiBaseMessage: protocol.XiaozhiBaseMessage{
+				Type:      protocol.XiaozhiMsgSTT,
+				SessionID: sess.ID,
+			},
+			Text: text,
+		}
+		sess.SendTextToDevice(sttMsg)
+	})
+
+	// 文本增量回调
+	client.SetOnTextDelta(func(text string) {
+		llmMsg := map[string]interface{}{
+			"type":       "llm",
+			"text":       text,
+			"session_id": sess.ID,
+		}
+		sess.SendTextToDevice(llmMsg)
+	})
+
+	// 音频数据回调
+	client.SetOnAudioDelta(func(data []byte) {
+		sess.SendAudioWithFlowControl(data)
+	})
+
+	// 对话完成回调
+	client.SetOnChatCompleted(func() {
+		// 等音频队列排空后发 TTS stop
+		go func() {
+			sess.WaitAudioDrain(30 * time.Second)
+			ttsStop := map[string]interface{}{
+				"type":       "tts",
+				"state":      "stop",
+				"session_id": sess.ID,
+			}
+			sess.SendTextToDevice(ttsStop)
+			sess.SetState(protocol.DeviceStateListening)
+		}()
+	})
+
+	// 对话失败回调
+	client.SetOnChatFailed(func(errMsg string) {
+		ttsStop := map[string]interface{}{
+			"type":       "tts",
+			"state":      "stop",
+			"session_id": sess.ID,
+		}
+		sess.SendTextToDevice(ttsStop)
+
+		errResp := map[string]interface{}{
+			"type":  "error",
+			"error": errMsg,
+		}
+		sess.SendTextToDevice(errResp)
+	})
+
+	// 连接就绪回调
+	client.SetOnChatOpened(func() {
+		s.publishAdminEvent(admin.EventCozeConnected, sess.ID, sess.DeviceID, sess.GetClientIP())
+		sess.SetCozeConnected(true)
+	})
+}
+
+// handleAudioDataOpenClaw OpenClaw 模式的音频处理
+func (s *Server) handleAudioDataOpenClaw(sess *session.Session, client *openclaw.Client, data []byte) {
+	var audioPayload []byte
+
+	// 根据协议版本解析音频数据
+	switch sess.ProtocolVersion {
+	case 2:
+		_, _, _, payload, err := audio.ParseBinaryV2(data)
+		if err != nil {
+			sess.Logger.Error("failed to parse V2 audio", zap.Error(err))
+			return
+		}
+		audioPayload = payload
+	case 3:
+		_, payload, err := audio.ParseBinaryV3(data)
+		if err != nil {
+			sess.Logger.Error("failed to parse V3 audio", zap.Error(err))
+			return
+		}
+		audioPayload = payload
+	default:
+		audioPayload = data
+	}
+
+	// 累积音频帧到 OpenClaw 客户端缓冲区
+	client.SendAudio(audioPayload)
+}
+
+// handleTextMessageOpenClaw OpenClaw 模式的文本消息处理
+func (s *Server) handleTextMessageOpenClaw(sess *session.Session, client *openclaw.Client, data []byte) {
+	var baseMsg protocol.XiaozhiBaseMessage
+	if err := json.Unmarshal(data, &baseMsg); err != nil {
+		sess.Logger.Error("failed to parse message", zap.Error(err))
+		return
+	}
+
+	sess.Logger.Debug("received message",
+		zap.String("type", string(baseMsg.Type)))
+
+	switch baseMsg.Type {
+	case protocol.XiaozhiMsgHello:
+		s.handleHelloOpenClaw(sess, client, data)
+
+	case protocol.XiaozhiMsgListen:
+		s.handleListenOpenClaw(sess, client, data)
+
+	case protocol.XiaozhiMsgAbort:
+		// 中止当前对话
+		client.ClearAudioBuffer()
+		sess.SetState(protocol.DeviceStateListening)
+
+	case protocol.XiaozhiMsgMicStop:
+		// 设备确认已停止发送音频 → 触发处理流水线
+		sess.Logger.Info("mic stopped, processing audio")
+		sess.SetState(protocol.DeviceStateSpeaking)
+
+		// 发送 TTS start
+		ttsStart := map[string]interface{}{
+			"type":       "tts",
+			"state":      "start",
+			"session_id": sess.ID,
+		}
+		sess.SendTextToDevice(ttsStart)
+
+		// 触发 STT → Chat → TTS 流水线
+		client.ProcessAccumulatedAudio()
+	}
+}
+
+// handleHelloOpenClaw OpenClaw 模式的 Hello 处理
+func (s *Server) handleHelloOpenClaw(sess *session.Session, client *openclaw.Client, data []byte) {
+	var helloMsg protocol.XiaozhiHelloMessage
+	if err := json.Unmarshal(data, &helloMsg); err != nil {
+		sess.Logger.Error("failed to parse hello message", zap.Error(err))
+		return
+	}
+
+	sess.ProtocolVersion = helloMsg.Version
+	sess.Features = helloMsg.Features
+	sess.AudioParams = helloMsg.AudioParams
+
+	sess.Logger.Info("device hello (OpenClaw mode)",
+		zap.Int("version", helloMsg.Version))
+
+	// 发送服务器 Hello 响应
+	serverHello := protocol.XiaozhiServerHello{
+		XiaozhiBaseMessage: protocol.XiaozhiBaseMessage{
+			Type:      protocol.XiaozhiMsgHello,
+			SessionID: sess.ID,
+		},
+		Transport: "websocket",
+		AudioParams: &protocol.XiaozhiAudioParams{
+			Format:        "opus",
+			SampleRate:    16000,
+			Channels:      1,
+			FrameDuration: 60,
+		},
+	}
+
+	if err := sess.SendTextToDevice(serverHello); err != nil {
+		sess.Logger.Error("failed to send server hello", zap.Error(err))
+	}
+
+	sess.SetState(protocol.DeviceStateListening)
+}
+
+// handleListenOpenClaw OpenClaw 模式的 Listen 处理
+func (s *Server) handleListenOpenClaw(sess *session.Session, client *openclaw.Client, data []byte) {
+	var listenMsg protocol.XiaozhiListenMessage
+	if err := json.Unmarshal(data, &listenMsg); err != nil {
+		sess.Logger.Error("failed to parse listen message", zap.Error(err))
+		return
+	}
+
+	sess.Logger.Debug("listen message (OpenClaw)",
+		zap.String("state", string(listenMsg.State)))
+
+	switch listenMsg.State {
+	case protocol.ListenStateStart:
+		sess.SetState(protocol.DeviceStateListening)
+		// OpenClaw 模式下，开始监听时清空之前的音频缓冲
+		client.ClearAudioBuffer()
+
+	case protocol.ListenStateStop:
+		// 用户停止说话 → 触发 STT → Chat → TTS 流水线
+		sess.Logger.Info("user stopped speaking, processing audio")
+		sess.SetState(protocol.DeviceStateSpeaking)
+
+		// 发送 TTS start 到设备
+		ttsStart := map[string]interface{}{
+			"type":       "tts",
+			"state":      "start",
+			"session_id": sess.ID,
+		}
+		sess.SendTextToDevice(ttsStart)
+
+		// 触发处理流水线
+		client.ProcessAccumulatedAudio()
+
+	case protocol.ListenStateDetect:
+		if listenMsg.Text != "" {
+			sess.Logger.Info("wake word detected",
+				zap.String("text", listenMsg.Text))
+		}
+	}
 }

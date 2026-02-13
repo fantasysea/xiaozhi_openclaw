@@ -1,8 +1,8 @@
 # 二进制文件
-xiaozhi-server
+/xiaozhi-server
 *.exe
 bin/
-server
+/server
 
 # 依赖
 vendor/
